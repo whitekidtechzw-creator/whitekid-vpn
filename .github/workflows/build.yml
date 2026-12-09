@@ -5,6 +5,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Remove stale files left from older versions
+        run: |
+          if [ -f FILES.txt ]; then
+            for f in $(find . -maxdepth 1 -type f -name 'app__src__*' -printf '%f\n'); do
+              grep -qxF "$f" FILES.txt || { echo "Removing stale file: $f"; rm -f "$f"; }
+            done
+            rm -rf app/src/main/java app/src/main/res
+          fi
       - name: Restore folder layout
         run: |
           for f in $(find . -maxdepth 1 -type f -name '*[_][_]*' -printf '%f\n'); do
@@ -13,7 +21,7 @@ jobs:
             mv "$f" "$t"
           done
       - uses: actions/setup-go@v5
-        with: { go-version: "1.22" }
+        with: { go-version: "1.22", cache: false }
       - name: Build SlowDNS engine (dnstt-client)
         continue-on-error: true
         run: |
@@ -38,7 +46,7 @@ jobs:
         run: |
           if [ -s app/src/main/jniLibs/arm64-v8a/libdnstt.so ]; then echo "SlowDNS engine OK"
           else echo "::warning title=SlowDNS::The SlowDNS engine was NOT built, so SlowDNS will not work in this APK."; fi
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: 17 }
       - name: Download Xray core (libv2ray.aar)
         env: { GH_TOKEN: "${{ github.token }}" }
@@ -77,5 +85,3 @@ jobs:
         with:
           name: Whitekid-VPN-apk
           path: app/build/outputs/apk/release/*.apk
-
-          
