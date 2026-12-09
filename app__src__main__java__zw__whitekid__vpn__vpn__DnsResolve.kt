@@ -14,7 +14,8 @@ import kotlin.random.Random
  * name, which has to be found before the tunnel exists.
  */
 object DnsResolve {
-    private val cache = ConcurrentHashMap<String, String>()
+    private val cache = ConcurrentHashMap<String, Pair<String, Long>>()
+    private const val TTL_MS = 5 * 60_000L
     private val ip4 = Regex("""^(\d{1,3}\.){3}\d{1,3}$""")
 
     fun isIp(s: String) = ip4.matches(s) || s.contains(':')
@@ -22,7 +23,7 @@ object DnsResolve {
 
     private fun u16(b: ByteArray, i: Int) = ((b[i].toInt() and 0xff) shl 8) or (b[i + 1].toInt() and 0xff)
 
-    private fun query(host: String, id: Int): ByteArray {
+    fun query(host: String, id: Int): ByteArray {
         val out = java.io.ByteArrayOutputStream()
         out.write(byteArrayOf((id shr 8).toByte(), id.toByte(), 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00))
         for (part in host.trim('.').split('.')) { out.write(part.length); out.write(part.toByteArray()) }
@@ -31,7 +32,7 @@ object DnsResolve {
     }
 
     /** First IPv4 address in the answer, or null. */
-    private fun parseA(b: ByteArray, len: Int, id: Int): String? {
+    fun parseA(b: ByteArray, len: Int, id: Int): String? {
         if (len < 12 || u16(b, 0) != id || (b[3].toInt() and 0x0f) != 0) return null
         val qd = u16(b, 4); val an = u16(b, 6)
         var pos = 12
@@ -81,16 +82,36 @@ object DnsResolve {
         return list.filter { it in ok }
     }
 
-    /** IPv4 for [host] (an IP is returned as is), asking the chosen DNS first and Google as backup. Null if nothing answered. */
+    /**
+     * IPv4 for [host] (an IP is returned as is). Every resolver is asked at the same time and the first answer wins, so one
+     * blocked or slow resolver can no longer stall the connection (the old code asked them one after another, 2 s each).
+     * The phone's own resolver is the last resort. Answers are remembered for 5 minutes. Null if nothing answered.
+     */
     fun resolve(host: String, servers: List<String> = Store.dnsList()): String? {
         if (isIp(host)) return host
-        cache[host]?.let { return it }
-        for (srv in (servers + listOf("8.8.8.8", "8.8.4.4")).distinct()) {
-            for (attempt in 1..2) {
-                val ip = runCatching { ask(srv, host) }.getOrNull()
-                if (ip != null) { cache[host] = ip; AppLog.log("DNS: server name resolved through $srv"); return ip }
+        cache[host]?.let { (ip, at) -> if (System.currentTimeMillis() - at < TTL_MS) return ip }
+        val all = (servers + listOf("1.1.1.1", "8.8.8.8", "9.9.9.9")).distinct()
+        val winner = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val via = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val finished = java.util.concurrent.atomic.AtomicInteger(0)
+        val latch = java.util.concurrent.CountDownLatch(1)
+        all.forEach { srv ->
+            kotlin.concurrent.thread(isDaemon = true) {
+                val ip = runCatching { ask(srv, host) }.getOrNull() ?: runCatching { ask(srv, host) }.getOrNull()
+                if (ip != null && winner.compareAndSet(null, ip)) { via.set(srv); latch.countDown() }
+                if (finished.incrementAndGet() == all.size) latch.countDown()
             }
         }
-        return null
+        runCatching { latch.await(5, java.util.concurrent.TimeUnit.SECONDS) }
+        var ip = winner.get()
+        if (ip != null) AppLog.log("DNS: server name resolved through ${via.get()}")
+        else {
+            ip = runCatching {
+                InetAddress.getAllByName(host).firstOrNull { it is java.net.Inet4Address }?.hostAddress
+            }.getOrNull()
+            if (ip != null) AppLog.log("DNS: server name resolved by the phone's own resolver")
+        }
+        if (ip != null) cache[host] = ip to System.currentTimeMillis()
+        return ip
     }
 }

@@ -8,7 +8,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.VpnService
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.provider.Settings
 import android.os.PowerManager
 import libv2ray.CoreCallbackHandler
 import libv2ray.CoreController
@@ -101,7 +103,7 @@ class WhitekidVpnService : VpnService() {
             else -> if (!DnsResolve.isIp(p.host)) step("Resolving server…")
         }
 
-        waOnly = p.proto == Proto.SLOWDNS && !Store.splitEnabled
+        waOnly = p.proto == Proto.SLOWDNS && !Store.splitEnabled && Store.slowWaOnly
         step("Building tunnel…")
         AppLog.log("TUN: establishing (DNS ${dns.joinToString(",")})")
         // auto-heal: every retry changes the settings that most often break a tunnel (packet size, DNS mode, mux)
@@ -109,8 +111,12 @@ class WhitekidVpnService : VpnService() {
         if (attempt > 0) AppLog.log("Auto-heal: try ${attempt + 1} uses packet size $mtu" + if (attempt >= 2) ", plain DNS, no mux" else "")
         val b = Builder().setSession("Whitekid VPN").setMtu(mtu)
             .addAddress("10.77.0.1", 30).addRoute("0.0.0.0", 0)
-        if (Store.blockIpv6 && attempt == 0) runCatching { b.addAddress("fd77:77::1", 64); b.addRoute("::", 0) }   // IPv6 can't leak around the tunnel
-        dns.forEach { runCatching { b.addDnsServer(it) } }
+        // IPv6 always goes into the tunnel (which carries IPv4 only), so it can't leak around it and apps never wait on a
+        // dead IPv6 path before falling back to IPv4. The third auto-heal try drops it in case a phone dislikes it.
+        if (attempt < 2) runCatching { b.addAddress("fd77:77::1", 64); b.addRoute("::", 0) }
+        // two resolvers are enough: Android only tries the next one after a multi-second timeout
+        dns.take(2).forEach { runCatching { b.addDnsServer(it) } }
+        if (Build.VERSION.SDK_INT >= 29) runCatching { b.setMetered(false) }
         applyApps(b)
         val fresh = b.establish() ?: error("VPN permission was not granted")
         val old = tun; tun = fresh; runCatching { old?.close() }
@@ -123,15 +129,19 @@ class WhitekidVpnService : VpnService() {
             override fun shutdown(): Long = 0
             override fun onEmitStatus(l: Long, s: String?): Long = 0
         }
-        core = startCore(handler, p, dns, mtu, attempt)
+        // a pinned Private DNS hostname needs DNS-over-TLS to get through; otherwise it is refused so Android falls back fast
+        val pinned = runCatching { Settings.Global.getString(contentResolver, "private_dns_mode") }.getOrNull() == "hostname"
+        AppLog.log("DNS: " + (if (XrayConfig.fastDns(attempt)) "fast mode (instant answers, the server resolves names)" else "plain mode (${dns.joinToString(",")})") +
+            if (pinned) "; Private DNS is pinned to a hostname" else "")
+        core = startCore(handler, p, dns, mtu, attempt, !pinned)
         AppLog.log("Core running: ${p.name}")
     }
 
     /** First try with Xray's built-in TUN; if this engine version refuses that config, retry the classic way. */
-    private fun startCore(handler: CoreCallbackHandler, p: Profile, dns: List<String>, mtu: Int, heal: Int): CoreController {
+    private fun startCore(handler: CoreCallbackHandler, p: Profile, dns: List<String>, mtu: Int, heal: Int, blockDot: Boolean): CoreController {
         val first = Libv2ray.newCoreController(handler)
         try {
-            first.startLoop(XrayConfig.build(p, dns, true, mtu, heal), tun!!.fd)
+            first.startLoop(XrayConfig.build(p, dns, true, mtu, heal, blockDot), tun!!.fd)
             AppLog.log("Core: started with the built-in TUN")
             return first
         } catch (e: Exception) {
@@ -139,7 +149,7 @@ class WhitekidVpnService : VpnService() {
             runCatching { first.stopLoop() }
         }
         val second = Libv2ray.newCoreController(handler)
-        second.startLoop(XrayConfig.build(p, dns, false, mtu, heal), tun!!.fd)
+        second.startLoop(XrayConfig.build(p, dns, false, mtu, heal, blockDot), tun!!.fd)
         AppLog.log("Core: started in classic mode")
         return second
     }
@@ -254,6 +264,7 @@ object VpnController {
     private var limitFired = false
     private var appCtx: Context? = null
     private val engineLock = Any()
+    @Volatile private var fastNote = ""
 
     fun isRunning() = wanted
     private fun alive(g: Int) = wanted && g == runGen
@@ -282,7 +293,7 @@ object VpnController {
             if (fromService) runCatching { svc()?.shutdown() }
             VpnState.set(Status.ERROR, it); return
         }
-        if (!auto) { VpnState.reconnects.value = 0; VpnState.lastDrop.value = ""; limitFired = false }
+        if (!auto) { VpnState.reconnects.value = 0; VpnState.lastDrop.value = ""; limitFired = false; XrayConfig.sessionPlain = false }
         val wasRunning = wanted
         wanted = true; forceReconnect = false
         val g = ++runGen
@@ -336,6 +347,13 @@ object VpnController {
         if (VpnState.status.value != Status.CONNECTED) return
         VpnState.dnsNote.value = "Checking DNS…"
         thread(name = "wk-dns-retest", isDaemon = true) {
+            if (p.proto != Proto.WIREGUARD && XrayConfig.lastFast) {
+                val fr = DnsCheck.fastPath(p)
+                if (VpnState.status.value == Status.CONNECTED)
+                    VpnState.dnsNote.value = if (fr.ok) "Fast DNS • answered in ${fr.ms} ms, the server resolves names"
+                    else "⚠ Fast DNS isn't answering (${fr.why}). Turn Fast DNS off in Settings"
+                return@thread
+            }
             val want = Store.dnsList().first()
             val r = DnsCheck.verify(p, Store.dnsList())
             if (VpnState.status.value == Status.CONNECTED) VpnState.dnsNote.value = DnsCheck.describe(r, want)
@@ -423,6 +441,21 @@ object VpnController {
                 if (!alive(g)) return
                 proveTraffic(app, p, g)
                 if (!alive(g)) return
+                // Fast DNS must prove itself end to end; if it can't, this session continues with plain DNS (the old behaviour)
+                if (p.proto != Proto.WIREGUARD && XrayConfig.lastFast) {
+                    VpnState.step.value = "Testing DNS…"
+                    val fr = DnsCheck.fastPath(p)
+                    if (!alive(g)) return
+                    if (!fr.ok) {
+                        AppLog.log("Fast DNS self-test failed (${fr.why}). Using plain DNS for this session")
+                        XrayConfig.sessionPlain = true
+                        synchronized(engineLock) { stopQuiet(app); svc()?.blackhole() }
+                        sleep(g, 500)
+                        continue
+                    }
+                    fastNote = "Fast DNS • answered in ${fr.ms} ms, the server resolves names"
+                    AppLog.log("Fast DNS verified (${fr.ms} ms)")
+                }
 
                 VpnState.set(Status.CONNECTED, p.name)
                 VpnState.step.value = ""
@@ -561,6 +594,10 @@ object VpnController {
     private fun afterConnected(app: Context, p: Profile, g: Int) {
         // DNS check on its own thread, patient and repeated, so a slow tunnel never shows a false error
         thread(name = "wk-dns", isDaemon = true) {
+            if (p.proto != Proto.WIREGUARD && XrayConfig.lastFast) {
+                if (alive(g) && VpnState.status.value == Status.CONNECTED) VpnState.dnsNote.value = fastNote
+                return@thread
+            }
             val want = Store.dnsList().first()
             VpnState.dnsNote.value = "Checking DNS…"
             var note = ""

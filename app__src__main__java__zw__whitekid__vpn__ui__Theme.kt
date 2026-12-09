@@ -3,56 +3,30 @@ package zw.whitekid.vpn.ui
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
-import androidx.compose.ui.unit.dp
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
-import zw.whitekid.vpn.data.Store
 
-val ACCENTS = listOf(
-    "Signal orange" to Color(0xFFFF6B35), "Amber" to Color(0xFFF2B134), "Emerald" to Color(0xFF3DD68C),
-    "Ice" to Color(0xFF6CC4FF), "Rose" to Color(0xFFFF6F91), "Lime" to Color(0xFFB7E34D),
-    "Neon violet" to Color(0xFFA78BFA), "Electric cyan" to Color(0xFF22E5FF), "Hot pink" to Color(0xFFFF3EA5)
-)
-
-private var darkMode by mutableStateOf(true)
-/** v1.10: pure-black background in dark mode */
-var amoledOn by mutableStateOf(false)
-var accentBase by mutableStateOf(ACCENTS[0].second)
-
-/** Picks dark/light from the user's choice, or from the phone when set to "follow the phone". */
-fun applyTheme(systemDark: Boolean) {
-    darkMode = when (Store.themeMode) { 1 -> false; 2 -> true; else -> systemDark }
-    amoledOn = Store.amoled
-}
-fun isDarkNow() = darkMode
-
-// Carbon and bone: warm near-black, off-white text, one signal accent. Green only ever means "connected".
-val WkBg: Color get() = if (darkMode) (if (amoledOn) Color(0xFF000000) else Color(0xFF0A0C12)) else Color(0xFFF3F1EC)
-val WkCard: Color get() = if (darkMode) (if (amoledOn) Color(0xFF0B0C0D) else Color(0xFF141720)) else Color(0xFFFFFFFF)
-val WkLine: Color get() = if (darkMode) (if (amoledOn) Color(0xFF24262A) else Color(0xFF282C37)) else Color(0xFFD9D5CB)
-val WkText: Color get() = if (darkMode) Color(0xFFECE8DF) else Color(0xFF16150F)
-val WkMuted: Color get() = if (darkMode) Color(0xFF8E8C85) else Color(0xFF6A675E)
-val WkRed: Color get() = if (darkMode) Color(0xFFFF5A4F) else Color(0xFFC62D22)
-/** warning / "working on it" amber (name kept from the old theme) */
-val WkViolet: Color get() = if (darkMode) Color(0xFFF2B134) else Color(0xFFA96F00)
-/** connected */
-val WkOk: Color get() = if (darkMode) Color(0xFF3DD68C) else Color(0xFF14894F)
-/** The accent, darkened a little in light mode so it stays readable on paper. */
-val WkMint: Color get() = if (darkMode) accentBase else lerp(accentBase, Color.Black, 0.30f)
+// Whitekid v3: deep midnight surfaces, one electric-blue accent, and colour only ever means state:
+// green = protected, amber = working, red = problem.
+val WkBg = Color(0xFF060A13)
+val WkCard = Color(0xFF0E1524)
+val WkCard2 = Color(0xFF141D31)
+val WkLine = Color(0xFF1E2942)
+val WkText = Color(0xFFEAF0FF)
+val WkMuted = Color(0xFF8793B0)
+val WkAccent = Color(0xFF4C8DFF)
+val WkOk = Color(0xFF2EE6A6)
+val WkWarn = Color(0xFFFFB84D)
+val WkRed = Color(0xFFFF5C73)
 
 fun Context.findActivity(): Activity? {
     var c: Context = this
@@ -62,26 +36,21 @@ fun Context.findActivity(): Activity? {
 
 @Composable
 fun WkTheme(content: @Composable () -> Unit) {
-    val sys = isSystemInDarkTheme()
     val view = LocalView.current
-    applyTheme(sys)
-    val dark = darkMode
-    val barColor = WkBg.toArgb()
+    val bar = WkBg.toArgb()
     SideEffect {
         val w = view.context.findActivity()?.window ?: return@SideEffect
-        w.statusBarColor = barColor; w.navigationBarColor = barColor
+        w.statusBarColor = bar; w.navigationBarColor = bar
         WindowCompat.getInsetsController(w, view).apply {
-            isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark
+            isAppearanceLightStatusBars = false; isAppearanceLightNavigationBars = false
         }
     }
     MaterialTheme(
-        shapes = Shapes(small = RoundedCornerShape(4.dp), medium = RoundedCornerShape(6.dp), large = RoundedCornerShape(8.dp)),
-        colorScheme = if (dark) darkColorScheme(
-            primary = WkMint, onPrimary = WkBg, secondary = WkViolet, background = WkBg, surface = WkCard,
-            onBackground = WkText, onSurface = WkText, surfaceVariant = WkCard, onSurfaceVariant = WkMuted, error = WkRed
-        ) else lightColorScheme(
-            primary = WkMint, onPrimary = Color.White, secondary = WkViolet, background = WkBg, surface = WkCard,
-            onBackground = WkText, onSurface = WkText, surfaceVariant = WkCard, onSurfaceVariant = WkMuted, error = WkRed
+        shapes = Shapes(small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(14.dp), large = RoundedCornerShape(20.dp)),
+        colorScheme = darkColorScheme(
+            primary = WkAccent, onPrimary = Color.White, secondary = WkOk, background = WkBg, surface = WkCard,
+            onBackground = WkText, onSurface = WkText, surfaceVariant = WkCard2, onSurfaceVariant = WkMuted,
+            outline = WkLine, error = WkRed
         ),
         content = content
     )

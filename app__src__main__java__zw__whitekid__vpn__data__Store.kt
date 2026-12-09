@@ -121,6 +121,14 @@ object Store {
     var autoDns: Boolean
         get() = sp.getBoolean("autoDns", false)
         set(v) { sp.edit().putBoolean("autoDns", v).apply() }
+    /** v3: answer every lookup instantly (FakeDNS) and let the server resolve the real name. Turn off only if a site or app fails. */
+    var fastDns: Boolean
+        get() = sp.getBoolean("fastDns", true)
+        set(v) { sp.edit().putBoolean("fastDns", v).apply() }
+    /** v3: over SlowDNS (a few KB/s) only WhatsApp uses the tunnel unless split tunneling is set up by the user */
+    var slowWaOnly: Boolean
+        get() = sp.getBoolean("slowWaOnly", true)
+        set(v) { sp.edit().putBoolean("slowWaOnly", v).apply() }
     var confirmDisconnect: Boolean
         get() = sp.getBoolean("confirmDisconnect", false)
         set(v) { sp.edit().putBoolean("confirmDisconnect", v).apply() }

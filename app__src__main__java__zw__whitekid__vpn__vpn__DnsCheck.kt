@@ -97,6 +97,88 @@ object DnsCheck {
         }
     }
 
+    // ------------------------------------------------------------------------------------------------ Fast DNS self-test
+    data class Fast(val ok: Boolean, val ms: Int, val why: String = "")
+
+    /** SOCKS5 greeting on the core's local port. Returns the open socket, or throws. */
+    private fun socksOpen(timeoutMs: Int): Socket {
+        val s = Socket()
+        try {
+            s.soTimeout = timeoutMs
+            s.connect(InetSocketAddress("127.0.0.1", XrayConfig.SOCKS_IN), 3000)
+            s.getOutputStream().apply { write(byteArrayOf(5, 1, 0)); flush() }
+            val g = readFully(s.getInputStream(), 2)
+            if (g[1].toInt() != 0) error("proxy refused")
+            return s
+        } catch (e: Exception) { runCatching { s.close() }; throw e }
+    }
+
+    /** Asks the core's own DNS (exactly what an app's lookup reaches) for [name] through a SOCKS5 UDP association. */
+    private fun lookupThroughCore(name: String, timeoutMs: Int): String {
+        val id = kotlin.random.Random.nextInt(1, 65535)
+        val q = DnsResolve.query(name, id)
+        socksOpen(timeoutMs).use { tcp ->
+            val o = tcp.getOutputStream(); val i = tcp.getInputStream()
+            o.write(byteArrayOf(5, 3, 0, 1, 0, 0, 0, 0, 0, 0)); o.flush()
+            val rep = readFully(i, 10)
+            if (rep[1].toInt() != 0) error("core refused UDP")
+            val port = ((rep[8].toInt() and 0xff) shl 8) or (rep[9].toInt() and 0xff)
+            if (port == 0) error("core gave no UDP port")
+            DatagramSocket().use { u ->
+                u.soTimeout = timeoutMs
+                val pkt = byteArrayOf(0, 0, 0, 1, 8, 8, 8, 8, 0, 53) + q
+                u.send(DatagramPacket(pkt, pkt.size, InetAddress.getByName("127.0.0.1"), port))
+                val buf = ByteArray(1500); val r = DatagramPacket(buf, buf.size)
+                u.receive(r)
+                val off = when (buf[3].toInt()) { 1 -> 10; 4 -> 22; 3 -> 7 + (buf[4].toInt() and 0xff); else -> error("odd UDP reply") }
+                if (r.length <= off + 12) error("short DNS reply")
+                return DnsResolve.parseA(buf.copyOfRange(off, r.length), r.length - off, id) ?: error("no address in the DNS reply")
+            }
+        }
+    }
+
+    /** Plain HTTP request to [ip] through the core's SOCKS port; true on a 2xx/3xx answer. In Fast DNS mode [ip] is a fake address. */
+    private fun httpTo(ip: String, host: String, timeoutMs: Int): Boolean {
+        val addr = InetAddress.getByName(ip).address
+        socksOpen(timeoutMs).use { s ->
+            val o = s.getOutputStream(); val i = s.getInputStream()
+            o.write(byteArrayOf(5, 1, 0, 1) + addr + byteArrayOf(0, 80)); o.flush()
+            val rep = readFully(i, 10)
+            if (rep[1].toInt() != 0) return false
+            o.write("GET /generate_204 HTTP/1.1\r\nHost: $host\r\nConnection: close\r\n\r\n".toByteArray()); o.flush()
+            val sb = StringBuilder()
+            while (sb.length < 64) { val b = i.read(); if (b < 0 || b == '\n'.code) break; sb.append(b.toChar()) }
+            val code = sb.toString().split(" ").getOrNull(1)?.toIntOrNull() ?: return false
+            return code in 200..399
+        }
+    }
+
+    /**
+     * Proves Fast DNS works end to end: (1) the core answers a lookup straight away, (2) when the address it handed out is
+     * used, the right NAME reaches the server and the site answers. If this fails, the supervisor falls back to plain DNS.
+     * SlowDNS only needs step 1 (its channel is too slow to judge a single request fairly).
+     */
+    fun fastPath(p: Profile): Fast {
+        val slow = p.proto == Proto.SLOWDNS
+        val hosts = listOf("cp.cloudflare.com", "connectivitycheck.gstatic.com")
+        var why = "no answer"
+        var firstMs = -1
+        for (h in hosts) {
+            try {
+                val t = System.nanoTime()
+                val ip = lookupThroughCore(h, 5000)
+                val ms = ((System.nanoTime() - t) / 1_000_000).toInt()
+                if (firstMs < 0) firstMs = ms
+                val fake = ip.startsWith("198.18.") || ip.startsWith("198.19.")
+                if (!fake) return Fast(true, ms)                  // the core answered with a real address: DNS works
+                if (slow) return Fast(true, ms)
+                if (httpTo(ip, h, if (p.proto == Proto.SSH) 12_000 else 8_000)) return Fast(true, ms)
+                why = "the name didn't reach the server"
+            } catch (e: Exception) { why = e.message ?: e.javaClass.simpleName }
+        }
+        return Fast(false, firstMs, why)
+    }
+
     /** Text for the DNS line on the Connect screen. */
     fun describe(r: Result?, wanted: String): String = when {
         r == null -> "⚠ DNS $wanted isn't answering. Tap RETEST DNS, or switch DNS below"

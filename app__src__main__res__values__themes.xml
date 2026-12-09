@@ -1,8 +1,7 @@
 <resources>
-    <style name="Theme.Whitekid" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#F4F7FA</item>
-        <item name="android:statusBarColor">#F4F7FA</item>
-        <item name="android:navigationBarColor">#F4F7FA</item>
-        <item name="android:windowLightStatusBar">true</item>
+    <style name="Theme.Whitekid" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#060A13</item>
+        <item name="android:statusBarColor">#060A13</item>
+        <item name="android:navigationBarColor">#060A13</item>
     </style>
 </resources>
