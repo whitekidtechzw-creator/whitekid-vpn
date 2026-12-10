@@ -5,6 +5,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Remove stale files left from older versions
+        run: |
+          if [ -f FILES.txt ]; then
+            for f in $(find . -maxdepth 1 -type f -name 'app__src__*' -printf '%f\n'); do
+              grep -qxF "$f" FILES.txt || { echo "Removing stale file: $f"; rm -f "$f"; }
+            done
+            rm -rf app/src/main/java app/src/main/res
+          fi
       - name: Restore folder layout
         run: |
           for f in $(find . -maxdepth 1 -type f -name '*[_][_]*' -printf '%f\n'); do

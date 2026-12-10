@@ -7,6 +7,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
@@ -17,16 +21,20 @@ import androidx.core.view.WindowCompat
 
 // Whitekid v3: deep midnight surfaces, one electric-blue accent, and colour only ever means state:
 // green = protected, amber = working, red = problem.
-val WkBg = Color(0xFF060A13)
-val WkCard = Color(0xFF0E1524)
-val WkCard2 = Color(0xFF141D31)
-val WkLine = Color(0xFF1E2942)
-val WkText = Color(0xFFEAF0FF)
-val WkMuted = Color(0xFF8793B0)
-val WkAccent = Color(0xFF4C8DFF)
-val WkOk = Color(0xFF2EE6A6)
-val WkWarn = Color(0xFFFFB84D)
-val WkRed = Color(0xFFFF5C73)
+/** Light / dark switch. wkThemeMode: 0 = follow the phone, 1 = light, 2 = dark (saved in Store.themeMode). */
+val wkThemeMode = mutableIntStateOf(0)
+private val wkLightState = mutableStateOf(false)
+
+val WkBg: Color get() = if (wkLightState.value) Color(0xFFF3F6FC) else Color(0xFF060A13)
+val WkCard: Color get() = if (wkLightState.value) Color(0xFFFFFFFF) else Color(0xFF0E1524)
+val WkCard2: Color get() = if (wkLightState.value) Color(0xFFE8EEF9) else Color(0xFF141D31)
+val WkLine: Color get() = if (wkLightState.value) Color(0xFFD3DBEA) else Color(0xFF1E2942)
+val WkText: Color get() = if (wkLightState.value) Color(0xFF0D1424) else Color(0xFFEAF0FF)
+val WkMuted: Color get() = if (wkLightState.value) Color(0xFF5A6783) else Color(0xFF8793B0)
+val WkAccent: Color get() = if (wkLightState.value) Color(0xFF2563EB) else Color(0xFF4C8DFF)
+val WkOk: Color get() = if (wkLightState.value) Color(0xFF0E9F6E) else Color(0xFF2EE6A6)
+val WkWarn: Color get() = if (wkLightState.value) Color(0xFFC77700) else Color(0xFFFFB84D)
+val WkRed: Color get() = if (wkLightState.value) Color(0xFFD6334C) else Color(0xFFFF5C73)
 
 fun Context.findActivity(): Activity? {
     var c: Context = this
@@ -37,17 +45,25 @@ fun Context.findActivity(): Activity? {
 @Composable
 fun WkTheme(content: @Composable () -> Unit) {
     val view = LocalView.current
+    val sysDark = isSystemInDarkTheme()
+    val dark = when (wkThemeMode.intValue) { 1 -> false; 2 -> true; else -> sysDark }
+    wkLightState.value = !dark
     val bar = WkBg.toArgb()
     SideEffect {
         val w = view.context.findActivity()?.window ?: return@SideEffect
         w.statusBarColor = bar; w.navigationBarColor = bar
         WindowCompat.getInsetsController(w, view).apply {
-            isAppearanceLightStatusBars = false; isAppearanceLightNavigationBars = false
+            isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark
         }
     }
+    val shapes = Shapes(small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(14.dp), large = RoundedCornerShape(20.dp))
     MaterialTheme(
-        shapes = Shapes(small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(14.dp), large = RoundedCornerShape(20.dp)),
-        colorScheme = darkColorScheme(
+        shapes = shapes,
+        colorScheme = if (dark) darkColorScheme(
+            primary = WkAccent, onPrimary = Color.White, secondary = WkOk, background = WkBg, surface = WkCard,
+            onBackground = WkText, onSurface = WkText, surfaceVariant = WkCard2, onSurfaceVariant = WkMuted,
+            outline = WkLine, error = WkRed
+        ) else lightColorScheme(
             primary = WkAccent, onPrimary = Color.White, secondary = WkOk, background = WkBg, surface = WkCard,
             onBackground = WkText, onSurface = WkText, surfaceVariant = WkCard2, onSurfaceVariant = WkMuted,
             outline = WkLine, error = WkRed

@@ -59,7 +59,7 @@ private val MODES = listOf(
 )
 
 @Composable
-fun AddServerScreen(initial: String, onClose: () -> Unit, onAdded: (List<Profile>, String) -> Unit) {
+fun AddServerScreen(onClose: () -> Unit, onAdded: (List<Profile>, String) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize()) {
@@ -69,54 +69,9 @@ fun AddServerScreen(initial: String, onClose: () -> Unit, onAdded: (List<Profile
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
 
-            // ---------------------------------------------------------------- import
-            var text by remember { mutableStateOf(initial) }
-            var pass by remember { mutableStateOf("") }
-            var needPass by remember { mutableStateOf(false) }
-            var err by remember { mutableStateOf("") }
-            var busy by remember { mutableStateOf(false) }
-            val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-                uri?.let { text = ctx.contentResolver.openInputStream(it)?.bufferedReader()?.readText().orEmpty(); err = "" }
-            }
-            Panel {
-                Text("Import", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Text("Paste a link (vless://, vmess://, trojan://, ss://, ssh://, slowdns://), a config URL, a WireGuard config or a shared file code.",
-                    color = WkMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp, bottom = 10.dp))
-                OutlinedTextField(text, { text = it; err = "" }, Modifier.fillMaxWidth().heightIn(min = 110.dp, max = 220.dp),
-                    placeholder = { Text("Paste here…") })
-                if (needPass) OutlinedTextField(pass, { pass = it; err = "" }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true,
-                    label = { Text("File password") })
-                if (err.isNotEmpty()) Text(err, color = WkRed, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
-                Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = {
-                        val t = ctx.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
-                        if (t.isNotBlank()) { text = t; err = "" } else err = "The clipboard is empty."
-                    }) { Text("Paste") }
-                    OutlinedButton(onClick = { picker.launch("*/*") }) { Text("File") }
-                    Button(enabled = !busy && text.isNotBlank(), onClick = {
-                        fun handle(r: ImportResult, src: String) {
-                            when (r) {
-                                is ImportResult.Ok -> onAdded(r.list.map { it.copy(sourceUrl = src) }, r.msg)
-                                is ImportResult.NeedPassword -> { needPass = true; err = "This file is password protected." }
-                                is ImportResult.Fail -> err = r.why
-                            }
-                        }
-                        val t = text.trim()
-                        if (t.startsWith("http://") || t.startsWith("https://")) {
-                            busy = true; err = ""
-                            scope.launch {
-                                val body = withContext(Dispatchers.IO) { runCatching { Importer.fetch(t) } }
-                                busy = false
-                                body.onSuccess { handle(Importer.run(it, pass.ifBlank { null }), t) }
-                                body.onFailure { err = "Couldn't download that link: ${it.message}" }
-                            }
-                        } else handle(Importer.run(text, pass.ifBlank { null }), "")
-                    }) { Text(if (busy) "Downloading…" else "Import") }
-                }
-            }
-
             // ---------------------------------------------------------------- WARP
             var warpBusy by remember { mutableStateOf(false) }
+            var err by remember { mutableStateOf("") }
             Panel {
                 Text("Free Cloudflare WARP", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 Text("Creates a free WireGuard account with Cloudflare. No server needed.", color = WkMuted, fontSize = 12.sp,
@@ -133,6 +88,7 @@ fun AddServerScreen(initial: String, onClose: () -> Unit, onAdded: (List<Profile
                         }
                     }
                 }) { Text(if (warpBusy) "Creating…" else "Add WARP") }
+                if (err.isNotEmpty()) Text(err, color = WkRed, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
             }
 
             // ---------------------------------------------------------------- manual

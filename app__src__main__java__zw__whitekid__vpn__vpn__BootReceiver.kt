@@ -14,6 +14,6 @@ class BootReceiver : BroadcastReceiver() {
         if (!zw.whitekid.vpn.data.NetInfo.ruleAllows(ctx, Store.autoNet)) return
         val list = Store.profiles()
         val p = list.firstOrNull { it.id == Store.selectedId } ?: list.firstOrNull() ?: return
-        VpnController.connect(ctx, p)
+        runCatching { VpnController.connect(ctx, p) }
     }
 }

@@ -14,3 +14,12 @@
 **Removed**: Labs tools, themes, PIN lock, history/insights, QR/file creator, SSL catalog browser, splash/welcome/update dialogs. Protocols and import still work.
 
 Not compiled here. If the build fails, send me the first red line of the log.
+
+## 3.1.0
+- Add a server: removed the paste/import card. Free Cloudflare WARP and Enter details remain.
+- Servers tab: new "Import file" button (.wkp files). Opening a .wkp from Telegram/Files, or copying a server link, still opens an import prompt.
+- Light mode, with Settings > Appearance (Follow phone / Light / Dark).
+- Stability: crashes are written to Connection logs; the connection supervisor survives unexpected errors; the VPN service always enters foreground mode on start; corrupt saved data can't crash startup; big files can't run the app out of memory.
+
+## 3.2.0
+- Auto-pick a working server: when a server keeps failing (or its login is refused) the app moves through your other servers, best track record first, until one connects. Settings > Connection > Auto-pick a working server.

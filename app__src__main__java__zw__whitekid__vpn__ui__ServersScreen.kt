@@ -1,6 +1,8 @@
 package zw.whitekid.vpn.ui
 
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -86,7 +88,7 @@ private fun protoColor(p: Proto) = when (p) {
 @Composable
 fun ServersScreen(
     profiles: SnapshotStateList<Profile>, selectedId: String, status: Status,
-    onSelect: (String) -> Unit, onAdd: () -> Unit, onChanged: () -> Unit
+    onSelect: (String) -> Unit, onAdd: () -> Unit, onImportText: (String) -> Unit, onChanged: () -> Unit
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -95,6 +97,16 @@ fun ServersScreen(
     var renaming by remember { mutableStateOf<Profile?>(null) }
     var deleting by remember { mutableStateOf<Profile?>(null) }
     val locked = status == Status.CONNECTED || status == Status.CONNECTING
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            val t = runCatching {
+                ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { r ->
+                    val buf = CharArray(200_000); val n = r.read(buf); if (n > 0) String(buf, 0, n) else ""
+                }
+            }.getOrNull().orEmpty()
+            if (t.isBlank()) Toast.makeText(ctx, "Couldn't read that file.", Toast.LENGTH_LONG).show() else onImportText(t)
+        }
+    }
 
     fun testAll() {
         if (testing || profiles.isEmpty()) return
@@ -112,6 +124,8 @@ fun ServersScreen(
                 Text("Servers", fontWeight = FontWeight.Bold, fontSize = 24.sp)
                 Text("${profiles.size} saved", color = WkMuted, fontSize = 12.sp)
             }
+            OutlinedButton(onClick = { filePicker.launch("*/*") }) { Text("Import file") }
+            Spacer(Modifier.width(8.dp))
             Button(onClick = onAdd) { Icon(Icons.Default.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Add") }
         }
         Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

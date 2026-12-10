@@ -69,6 +69,14 @@ fun SettingsScreen(connected: Boolean) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
         Text("Settings", fontWeight = FontWeight.Bold, fontSize = 24.sp, modifier = Modifier.padding(top = 12.dp))
 
+        // ------------------------------------------------------------------------------------------------ look
+        SectionTitle("Appearance")
+        Panel {
+            var themeMode by remember { mutableStateOf(Store.themeMode) }
+            Text("Theme", color = WkMuted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp))
+            ChipRow(listOf("Follow phone", "Light", "Dark"), themeMode) { themeMode = it; Store.themeMode = it; wkThemeMode.intValue = it }
+        }
+
         // ------------------------------------------------------------------------------------------------ DNS
         SectionTitle("DNS")
         Panel {
@@ -102,7 +110,7 @@ fun SettingsScreen(connected: Boolean) {
         SectionTitle("Connection")
         Panel {
             StoreToggle("Auto-reconnect", "Brings the VPN back after a drop or a network change.", { Store.autoReconnect }) { Store.autoReconnect = it }
-            StoreToggle("Switch server on repeated failure", "Moves to the next server of the same network.", { Store.failover }) { Store.failover = it }
+            StoreToggle("Auto-pick a working server", "If a server keeps failing, tries your other servers until one connects.", { Store.failover }) { Store.failover = it }
             StoreToggle("Kill switch", "Blocks traffic while the tunnel is rebuilding instead of leaking it.", { Store.killSwitch }) { Store.killSwitch = it }
             StoreToggle("Stay awake in the background", "Keeps the CPU and Wi-Fi from sleeping while connected.", { Store.stayAlive }) { Store.stayAlive = it }
             StoreToggle("Connect when the app opens", "", { Store.autoConnect }) { Store.autoConnect = it }

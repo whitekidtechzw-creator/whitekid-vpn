@@ -63,8 +63,13 @@ class WhitekidVpnService : VpnService() {
         // a restart by Android after it killed the process has no intent: resume the server the user last wanted
         val id = intent?.getStringExtra(EXTRA_ID).orEmpty().ifEmpty { Store.wantedId }
         val profile = Store.profiles().firstOrNull { it.id == id }
-        if (profile == null) { VpnState.set(Status.ERROR, "No server selected"); stopSelf(); return START_NOT_STICKY }
-        startForeground(1, notification("Connecting: ${profile.name}"))
+        // Android kills the app if a service started as foreground never calls startForeground, so do it before anything else
+        runCatching { startForeground(1, notification(if (profile != null) "Connecting: ${profile.name}" else "Whitekid VPN")) }
+        if (profile == null) {
+            VpnState.set(Status.ERROR, "No server selected")
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+            stopSelf(); return START_NOT_STICKY
+        }
         if (!VpnController.isRunning()) VpnController.connect(applicationContext, profile, auto = true, fromService = true)
         return START_STICKY
     }
@@ -318,7 +323,10 @@ object VpnController {
                 fail(g, "Couldn't start the VPN service."); return
             }
         }
-        thread(name = "wk-supervisor", isDaemon = true) { supervise(app, p, g, wasRunning) }
+        thread(name = "wk-supervisor", isDaemon = true) {
+            try { supervise(app, p, g, wasRunning) }
+            catch (e: Throwable) { fail(g, "Unexpected error: ${e.message ?: e.javaClass.simpleName}") }
+        }
     }
 
     /** The user (or the system) stops the VPN: everything goes down and stays down. */
@@ -404,12 +412,14 @@ object VpnController {
     private fun friendly(msg: String): String =
         if (msg.lowercase().contains("auth fail")) "The server refused the login. Check the username and password." else msg
 
-    /** The same network's next server (smart failover), or null when there is no other one. */
-    private fun nextServer(app: Context, p: Profile): Profile? {
-        val same = Store.profiles().filter { it.group == p.group && it.passwordHash.isEmpty() && blockReason(app, it) == null }
-        if (same.size < 2) return null
-        val i = same.indexOfFirst { it.id == p.id }
-        return same[(i + 1) % same.size]
+    /**
+     * Auto-pick: the next server worth trying that hasn't failed yet in this run. Servers of the same network come
+     * first, then the ones that have worked most often. Password-protected and blocked/expired servers are skipped.
+     */
+    private fun nextServer(app: Context, p: Profile, tried: Set<String>): Profile? {
+        val ok = Store.profiles().filter { it.id !in tried && it.passwordHash.isEmpty() && blockReason(app, it) == null }
+        if (ok.isEmpty()) return null
+        return ok.sortedWith(compareByDescending<Profile> { it.group == p.group }.thenByDescending { Store.reliability(it.id) ?: 50 }).first()
     }
 
     private fun supervise(app: Context, start: Profile, g: Int, interrupt: Boolean) {
@@ -419,6 +429,7 @@ object VpnController {
         var attempt = 0        // failed tries in a row
         var everUp = false     // has this session been connected at least once?
         var wait = 1
+        val tried = mutableSetOf(start.id)   // servers that already failed in this run (auto-pick skips them)
         while (alive(g)) {
             try {
                 if (!NetInfo.online(app)) {
@@ -461,6 +472,7 @@ object VpnController {
                 VpnState.step.value = ""
                 Store.recordResult(p.id, true)
                 everUp = true; attempt = 0; wait = 1
+                tried.clear(); tried.add(p.id)
                 AppLog.log("Connected: ${p.name}")
                 svc()?.updateNote("Connected: ${p.name}")
                 afterConnected(app, p, g)
@@ -479,7 +491,7 @@ object VpnController {
                 forceReconnect = false
                 sleep(g, 800)
                 continue
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 if (!alive(g)) return
                 val msg = e.message ?: e.javaClass.simpleName
                 synchronized(engineLock) { stopQuiet(app); if (everUp) svc()?.blackhole() }
@@ -487,15 +499,22 @@ object VpnController {
                 AppLog.log("ERROR: $msg")
                 Store.recordResult(p.id, false)
                 attempt++
-                if (isFatal(msg, everUp)) { fail(g, friendly(msg)); return }
-                if (!everUp && attempt >= 5) { fail(g, "Couldn't connect after $attempt tries: ${friendly(msg)}"); return }
-                if (Store.failover && attempt % 3 == 0) {
-                    nextServer(app, p)?.let { n ->
-                        AppLog.log("Server keeps failing - switching to ${n.name}")
-                        p = n; Store.wantedId = n.id; VpnState.activeId = n.id
+                val authFail = msg.lowercase().contains("auth fail")
+                tried.add(p.id)
+                // a wrong login on one server shouldn't stop everything while other servers can still be tried
+                val spare = Store.failover && nextServer(app, p, tried) != null
+                if (isFatal(msg, everUp) && !(authFail && spare)) { fail(g, friendly(msg)); return }
+                if (Store.failover && (attempt % 2 == 0 || authFail)) {
+                    val n = nextServer(app, p, tried)
+                    if (n != null) {
+                        AppLog.log("${p.name} keeps failing - auto-picking ${n.name}")
+                        p = n; Store.wantedId = n.id; Store.selectedId = n.id; VpnState.activeId = n.id
+                        attempt = 0; wait = 1
                         VpnState.set(Status.CONNECTING, n.name)
+                        continue
                     }
                 }
+                if (!everUp && attempt >= 5) { fail(g, "Couldn't connect after $attempt tries: ${friendly(msg)}"); return }
                 VpnState.step.value = "Retrying in ${wait}s…"
                 sleep(g, wait * 1000L)
                 wait = minOf(wait * 2, 20)

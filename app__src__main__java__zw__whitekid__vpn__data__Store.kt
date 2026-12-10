@@ -269,7 +269,7 @@ object Store {
     )
 
     fun profiles(): List<Profile> {
-        val arr = JSONArray(sp.getString("profiles", "[]"))
+        val arr = runCatching { JSONArray(sp.getString("profiles", "[]")) }.getOrElse { JSONArray() }
         return (0 until arr.length()).mapNotNull { runCatching { Profile.fromJson(arr.getJSONObject(it)) }.getOrNull() }
     }
     fun saveProfiles(list: List<Profile>) {

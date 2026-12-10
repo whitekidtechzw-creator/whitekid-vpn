@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        wkThemeMode.intValue = Store.themeMode
         readIntent(intent)
         setContent { WkTheme { Surface(Modifier.fillMaxSize(), color = WkBg) { WkApp(incoming) } } }
     }
@@ -76,8 +77,11 @@ class MainActivity : ComponentActivity() {
     private fun readIntent(i: Intent?) {
         val u = i?.data ?: return
         if (i.action != Intent.ACTION_VIEW) return
-        runCatching { contentResolver.openInputStream(u)?.bufferedReader()?.use { it.readText().take(200_000) } }
-            .getOrNull()?.let { incoming.value = it }
+        runCatching {
+            contentResolver.openInputStream(u)?.bufferedReader()?.use { r ->
+                val buf = CharArray(200_000); val n = r.read(buf); if (n > 0) String(buf, 0, n) else null
+            }
+        }.getOrNull()?.let { incoming.value = it }
     }
 }
 
@@ -91,6 +95,7 @@ fun WkApp(incoming: MutableState<String?>) {
     var tab by remember { mutableIntStateOf(0) }
     var adding by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<Profile?>(null) }
+    var clipAsk by remember { mutableStateOf(false) }
     var passFor by remember { mutableStateOf<Profile?>(null) }
     val unlocked = remember { mutableSetOf<String>() }
     val status by VpnState.status.collectAsState()
@@ -98,6 +103,13 @@ fun WkApp(incoming: MutableState<String?>) {
     val current = profiles.firstOrNull { it.id == selected } ?: profiles.firstOrNull()
     fun persist() = Store.saveProfiles(profiles.toList())
     fun select(id: String) { selected = id; Store.selectedId = id }
+    fun added(found: List<Profile>, msg: String) {
+        profiles.addAll(found); persist()
+        AppLog.log("Added ${found.size} server(s)")
+        if (found.isNotEmpty()) select(found.first().id)
+        Toast.makeText(ctx, "Added ${found.size} server(s)" + if (msg.isNotBlank()) "\n$msg" else "", Toast.LENGTH_LONG).show()
+        adding = false; incoming.value = null; clipAsk = false; tab = 0
+    }
 
     val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     LaunchedEffect(Unit) { if (Build.VERSION.SDK_INT >= 33) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS) }
@@ -134,8 +146,6 @@ fun WkApp(incoming: MutableState<String?>) {
     LaunchedEffect(Unit) {
         if (Store.autoConnect && status == Status.IDLE && current != null && NetInfo.ruleAllows(ctx, Store.autoNet)) { delay(800); startConnect(current) }
     }
-    // a file or code opened from outside goes straight to the import screen
-    LaunchedEffect(incoming.value) { if (incoming.value != null) adding = true }
     // copied a server link? offer to import it when the app gets focus
     DisposableEffect(view) {
         fun look() {
@@ -143,7 +153,7 @@ fun WkApp(incoming: MutableState<String?>) {
             val t = runCatching { cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()?.trim() }.getOrNull() ?: return
             if (t.isEmpty() || t.length > 4000 || t.hashCode() == Store.lastClip) return
             if (Regex("^((vless|vmess|trojan|ss|ssh|slowdns)://|wk1:)", RegexOption.IGNORE_CASE).containsMatchIn(t)) {
-                Store.lastClip = t.hashCode(); incoming.value = t
+                Store.lastClip = t.hashCode(); clipAsk = true; incoming.value = t
             }
         }
         val l = android.view.ViewTreeObserver.OnWindowFocusChangeListener { has -> if (has) look() }
@@ -153,17 +163,11 @@ fun WkApp(incoming: MutableState<String?>) {
     }
 
     BackHandler(enabled = adding || tab != 0) {
-        if (adding) { adding = false; incoming.value = null } else tab = 0
+        if (adding) adding = false else tab = 0
     }
 
     if (adding) {
-        AddServerScreen(incoming.value ?: "", onClose = { adding = false; incoming.value = null }) { found, msg ->
-            profiles.addAll(found); persist()
-            AppLog.log("Added ${found.size} server(s)")
-            if (found.isNotEmpty()) select(found.first().id)
-            Toast.makeText(ctx, "Added ${found.size} server(s)" + if (msg.isNotBlank()) "\n$msg" else "", Toast.LENGTH_LONG).show()
-            adding = false; incoming.value = null; tab = 0
-        }
+        AddServerScreen(onClose = { adding = false }) { found, msg -> added(found, msg) }
     } else {
         Scaffold(
             containerColor = WkBg,
@@ -183,11 +187,16 @@ fun WkApp(incoming: MutableState<String?>) {
                 when (tab) {
                     0 -> HomeScreen(current, status, ::toggle, onServers = { tab = 1 }, onAdd = { adding = true })
                     1 -> ServersScreen(profiles, current?.id ?: "", status,
-                        onSelect = { select(it) }, onAdd = { adding = true }, onChanged = { persist() })
+                        onSelect = { select(it) }, onAdd = { adding = true },
+                        onImportText = { clipAsk = false; incoming.value = it }, onChanged = { persist() })
                     else -> SettingsScreen(status == Status.CONNECTED || status == Status.CONNECTING)
                 }
             }
         }
+    }
+
+    incoming.value?.let { t ->
+        ImportDialog(t, confirm = clipAsk, onClose = { incoming.value = null; clipAsk = false }) { found, msg -> added(found, msg) }
     }
 
     passFor?.let { pf ->
