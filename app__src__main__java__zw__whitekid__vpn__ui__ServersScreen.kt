@@ -96,13 +96,12 @@ fun ServersScreen(
     var testing by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<Profile?>(null) }
     var deleting by remember { mutableStateOf<Profile?>(null) }
+    var creating by remember { mutableStateOf(false) }
     val locked = status == Status.CONNECTED || status == Status.CONNECTING
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
             val t = runCatching {
-                ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { r ->
-                    val buf = CharArray(200_000); val n = r.read(buf); if (n > 0) String(buf, 0, n) else ""
-                }
+                ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { r -> r.readText().take(500_000) }
             }.getOrNull().orEmpty()
             if (t.isBlank()) Toast.makeText(ctx, "Couldn't read that file.", Toast.LENGTH_LONG).show() else onImportText(t)
         }
@@ -141,6 +140,7 @@ fun ServersScreen(
                     Toast.makeText(ctx, if (n > 0) "Updated $n server(s)" else "Couldn't update. Check your internet.", Toast.LENGTH_LONG).show()
                 }
             }) { Text("Update") }
+            OutlinedButton(onClick = { creating = true }, enabled = profiles.isNotEmpty()) { Text("Create file") }
         }
         if (locked) Text("Disconnect to change the server.", color = WkWarn, fontSize = 12.sp, modifier = Modifier.padding(vertical = 4.dp))
 
@@ -198,6 +198,7 @@ fun ServersScreen(
         }
     }
 
+    if (creating) CreateFileDialog(profiles.toList()) { creating = false }
     renaming?.let { p ->
         RenameDialog(p, onClose = { renaming = null }) { n ->
             val i = profiles.indexOfFirst { it.id == p.id }

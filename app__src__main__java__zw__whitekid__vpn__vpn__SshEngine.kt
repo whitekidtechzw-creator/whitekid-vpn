@@ -23,6 +23,13 @@ import kotlin.concurrent.thread
  * local SOCKS5 proxy (TCP CONNECT) that forwards through SSH direct-tcpip channels.
  */
 class SshEngine(private val p: Profile, private val protect: (Socket) -> Boolean) {
+    companion object {
+        /** the engine that is running now (the link check asks it for a cheap end-to-end probe) */
+        @Volatile var current: SshEngine? = null
+        /** WhatsApp's own front door: if the server can reach this, SlowDNS is doing its job */
+        private val PROBE_TARGETS = listOf("g.whatsapp.net" to 443, "api.whatsapp.net" to 443)
+    }
+
     private var session: Session? = null
     private var server: ServerSocket? = null
     @Volatile private var running = false
@@ -30,6 +37,28 @@ class SshEngine(private val p: Profile, private val protect: (Socket) -> Boolean
 
     /** true while the SSH session is up (the watchdog reconnects when this turns false) */
     fun isAlive(): Boolean = running && session?.isConnected == true
+
+    /**
+     * Cheap end-to-end link test for DNS tunnels: opens one SSH channel to WhatsApp and closes it again (a few packets,
+     * no TLS, no HTTP). Returns the round trip in ms or throws. A full HTTP request through a DNS tunnel is slow and gets
+     * cut off while the tunnel is busy, which made the old link check report failures although WhatsApp worked.
+     */
+    fun probe(timeoutMs: Int): Int {
+        val s = session?.takeIf { running && it.isConnected } ?: error("SSH session is down")
+        var last: Exception? = null
+        for ((h, pt) in PROBE_TARGETS) {
+            val t0 = System.currentTimeMillis()
+            var ch: ChannelDirectTCPIP? = null
+            try {
+                ch = s.openChannel("direct-tcpip") as ChannelDirectTCPIP
+                ch.setHost(h); ch.setPort(pt)
+                ch.connect(timeoutMs)
+                return (System.currentTimeMillis() - t0).toInt()
+            } catch (e: Exception) { last = e }
+            finally { runCatching { ch?.disconnect() } }
+        }
+        throw IllegalStateException(last?.message ?: "no reply")
+    }
 
     /**
      * SSL/SNI servers usually sit behind a self-signed or unrelated certificate, so the TLS wrapper accepts any
@@ -84,8 +113,10 @@ class SshEngine(private val p: Profile, private val protect: (Socket) -> Boolean
             setPassword(p.secret)
             setConfig("StrictHostKeyChecking", "no")
             setSocketFactory(Factory())
-            serverAliveInterval = 15000
-            setServerAliveCountMax(6)
+            // dnstt polls the resolver more and more slowly while nothing is sent (up to 10 s between polls), so the next
+            // channel open waits for a poll. A tiny SSH keep-alive every 4 s keeps the poll rate high. Same 90 s dead-link limit.
+            serverAliveInterval = if (p.proto == Proto.SLOWDNS) 4000 else 15000
+            setServerAliveCountMax(if (p.proto == Proto.SLOWDNS) 22 else 6)
             setConfig("PreferredAuthentications", "password,keyboard-interactive")
             // older SSH / Dropbear servers (common behind SlowDNS and SSL tunnels) only speak older algorithms: keep the modern ones
             // first and append the old ones so the login never fails with "Algorithm negotiation fail"
@@ -105,6 +136,7 @@ class SshEngine(private val p: Profile, private val protect: (Socket) -> Boolean
         if (stopped) { runCatching { s.disconnect() }; error("stopped") }
         server = ServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), XrayConfig.SSH_SOCKS)) }
         running = true
+        current = this
         thread(name = "ssh-socks", isDaemon = true) {
             while (running) {
                 val c = try { server!!.accept() } catch (_: Exception) { break }
@@ -143,13 +175,18 @@ class SshEngine(private val p: Profile, private val protect: (Socket) -> Boolean
         }
         note("SSH channel to $host:$port open in ${System.currentTimeMillis() - t0} ms")
         o.write(byteArrayOf(5, 0, 0, 1, 0, 0, 0, 0, 0, 0)); o.flush()
-        val t = thread(isDaemon = true) { runCatching { chIn.copyTo(o) }; runCatching { c.close() } }
-        runCatching { i.copyTo(chOut) }
+        val down = java.util.concurrent.atomic.AtomicLong(0)
+        val t = thread(isDaemon = true) { down.set(runCatching { chIn.copyTo(o) }.getOrDefault(0L)); runCatching { c.close() } }
+        val up = runCatching { i.copyTo(chOut) }.getOrDefault(0L)
         runCatching { ch.disconnect() }
         t.join(500)
+        // a channel that opened but never returned a single byte is what "unexpected end of stream" means: show it
+        if (down.get() == 0L && up > 0 && emptyNoted++ < 30)
+            zw.whitekid.vpn.data.AppLog.log("SSH channel to $host:$port closed with NO reply (sent $up B, ${System.currentTimeMillis() - t0} ms)")
     }
 
     @Volatile private var noted = 0
+    @Volatile private var emptyNoted = 0
     /** the first 40 channel events go to the live log, so a server that refuses or stalls connections can be seen */
     private fun note(msg: String) { if (noted++ < 40) zw.whitekid.vpn.data.AppLog.log(msg) }
 
@@ -161,6 +198,7 @@ class SshEngine(private val p: Profile, private val protect: (Socket) -> Boolean
     fun stop() {
         stopped = true
         running = false
+        if (current === this) current = null
         runCatching { server?.close() }
         runCatching { session?.disconnect() }
         server = null; session = null

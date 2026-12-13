@@ -23,3 +23,20 @@ Not compiled here. If the build fails, send me the first red line of the log.
 
 ## 3.2.0
 - Auto-pick a working server: when a server keeps failing (or its login is refused) the app moves through your other servers, best track record first, until one connects. Settings > Connection > Auto-pick a working server.
+
+## 3.3.0: SlowDNS fixes
+- Link check on SlowDNS no longer sends HTTP requests through the DNS tunnel (they were cut off with "unexpected end of stream" while WhatsApp was loading it). It now opens and closes one SSH channel to WhatsApp, which is light and tests the real path.
+- SSH keep-alive every 4 s on SlowDNS (still a 90 s dead-link limit): dnstt slows its polling down to once per 10 s when idle, which delayed the first connections after connecting (5 to 24 s). Polling now stays fast.
+- The exit-IP lookup waits 40 s on SlowDNS so WhatsApp gets the cold tunnel first; the first connect test waits up to 15 s.
+- A SlowDNS tunnel is only torn down after 8 failed link checks in a row (was 12 slow ones, each blocking 20 s).
+- Connection logs now show "SSH channel to host:port closed with NO reply" when a channel opens but returns nothing, so a bad destination can be seen.
+
+Not compiled here. If the build fails, send me the first red line of the log.
+
+## 3.3.1
+- Servers tab: "Create file" is back. Pick servers, set days valid, data limit, note, device lock and password, then share the .wkp file from the share sheet. Locked (imported) servers are not offered, so a creator's lock can't be stripped.
+
+## 3.3.2
+- Created server files now end in .wkdvpn. Opening a .wkdvpn from Telegram/WhatsApp/Files imports it; old .wkp files still work.
+- Stability: files are read completely (a single read could return half of a file and show "damaged"), for both Import file and opened files.
+- Create file button kept on the Servers tab.

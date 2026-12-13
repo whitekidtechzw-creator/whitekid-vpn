@@ -73,13 +73,13 @@ class MainActivity : ComponentActivity() {
         readIntent(intent)
     }
 
-    /** A .wkp file opened from Telegram / Files lands here and goes straight to the import screen. */
+    /** A .wkdvpn / .wkp file opened from Telegram / Files lands here and goes straight to the import screen. */
     private fun readIntent(i: Intent?) {
         val u = i?.data ?: return
         if (i.action != Intent.ACTION_VIEW) return
         runCatching {
             contentResolver.openInputStream(u)?.bufferedReader()?.use { r ->
-                val buf = CharArray(200_000); val n = r.read(buf); if (n > 0) String(buf, 0, n) else null
+                r.readText().take(500_000).takeIf { it.isNotBlank() }   // readText: one read() can return half a file
             }
         }.getOrNull()?.let { incoming.value = it }
     }

@@ -31,6 +31,9 @@ object HealthCheck {
 
     /** Round-trip time in ms, or throws with a readable reason. Both test URLs run at once; the first answer wins. */
     fun run(p: Profile, timeoutMs: Int = 6000): Int {
+        // SlowDNS: a real HTTP request over a DNS tunnel is slow and gets cut off while WhatsApp is busy, which showed up as
+        // "unexpected end of stream". Ask the SSH session to open (and close) one channel to WhatsApp instead.
+        if (p.proto == Proto.SLOWDNS) SshEngine.current?.let { return it.probe(timeoutMs) }
         val best = java.util.concurrent.atomic.AtomicInteger(-1)
         val errors = java.util.concurrent.ConcurrentLinkedQueue<String>()
         val done = java.util.concurrent.atomic.AtomicInteger(0)

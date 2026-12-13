@@ -26,7 +26,7 @@
 
 Whitekid VPN is an Android tunnelling application developed under the **Whitekid Tech** brand. It brings multiple VPN and tunnelling technologies into one interface, with configurable server profiles, connection monitoring, DNS tools and protection features.
 
-Import a supported configuration, add a server manually, or create and share a `.wkp` profile. The connection supervisor monitors tunnel health and can retry after interruptions.
+Import a supported configuration, add a server manually, or create and share a `.wkdvpn` profile (old `.wkp` files still import). The connection supervisor monitors tunnel health and can retry after interruptions.
 
 > **Important:** Whitekid VPN is a client application, not a provider of free internet or guaranteed working servers. You need a valid server/configuration and permission to use it. Connection speed, availability and access depend on your network, server and provider.
 

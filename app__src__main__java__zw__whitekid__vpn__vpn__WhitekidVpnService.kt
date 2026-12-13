@@ -577,7 +577,7 @@ object VpnController {
         // the live monitor still catches a bad link. Other protocols have no login, so they need the traffic proof.
         val loginProved = slow || p.proto == Proto.SSH
         val tries = if (loginProved) 1 else 3
-        val timeout = if (slow) 8_000 else if (loginProved) 6_000 else 8_000
+        val timeout = if (slow) 15_000 else if (loginProved) 6_000 else 8_000
         var last = ""
         Thread.sleep(600)
         for (i in 1..tries) {
@@ -631,7 +631,7 @@ object VpnController {
             if (alive(g) && VpnState.status.value == Status.CONNECTED) VpnState.dnsNote.value = note
         }
         thread(name = "wk-after", isDaemon = true) {
-            if (p.proto == Proto.SLOWDNS) Thread.sleep(5000)     // let the first test finish before loading the slow tunnel further
+            if (p.proto == Proto.SLOWDNS) Thread.sleep(40_000)     // WhatsApp reconnects the moment the tunnel is up: give the cold DNS tunnel to it first
             runCatching {
                 val c = HealthCheck.open(p, "https://ipinfo.io/json", if (p.proto == Proto.SLOWDNS) 20_000 else 8_000)
                 val body = try { c.inputStream.bufferedReader().use { it.readText() } } finally { c.disconnect() }
@@ -706,10 +706,10 @@ object VpnController {
                     fails++
                     VpnState.recordPing(null)
                     AppLog.log("Link check failed ($fails): ${e.message}")
-                    val limit = if (afterChange) 2 else if (slow) 12 else 3   // a congested DNS tunnel must not be torn down by a slow test; a dead one is caught by engineAlive()
+                    val limit = if (afterChange) 2 else if (slow) 8 else 3   // a congested DNS tunnel must not be torn down by a slow test; a dead one is caught by engineAlive()
                     if (fails >= limit) return if (afterChange) "network changed" else "tunnel stopped responding"
                 }
-                nextPing = System.currentTimeMillis() + (if (fails > 0) 3_000L else every)
+                nextPing = System.currentTimeMillis() + (if (fails > 0) (if (slow) 10_000L else 3_000L) else every)
             }
             if (now - lastNote >= 4000) {
                 lastNote = now
