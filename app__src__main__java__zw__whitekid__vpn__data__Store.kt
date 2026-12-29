@@ -136,9 +136,6 @@ object Store {
     var waOnly: Boolean
         get() = sp.getBoolean("waOnly", true)
         set(v) { sp.edit().putBoolean("waOnly", v).apply() }
-    var accent: Int
-        get() = sp.getInt("accent", 0)
-        set(v) { sp.edit().putInt("accent", v).apply() }
     var confirmDisconnect: Boolean
         get() = sp.getBoolean("confirmDisconnect", false)
         set(v) { sp.edit().putBoolean("confirmDisconnect", v).apply() }
