@@ -63,7 +63,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        wkThemeMode.intValue = Store.themeMode
+        wkThemeMode.intValue = Store.themeMode; wkAccentIndex.intValue = Store.accent
         readIntent(intent)
         setContent { WkTheme { Surface(Modifier.fillMaxSize(), color = WkBg) { WkApp(incoming) } } }
     }
@@ -185,7 +185,7 @@ fun WkApp(incoming: MutableState<String?>) {
         ) { pad ->
             Box(Modifier.padding(pad).fillMaxSize()) {
                 when (tab) {
-                    0 -> HomeScreen(current, status, ::toggle, onServers = { tab = 1 }, onAdd = { adding = true })
+                    0 -> HomeScreen(current, status, ::toggle, onServers = { tab = 1 }, onAdd = { adding = true }, onGotServer = { added(listOf(it), "") })
                     1 -> ServersScreen(profiles, current?.id ?: "", status,
                         onSelect = { select(it) }, onAdd = { adding = true },
                         onImportText = { clipAsk = false; incoming.value = it }, onChanged = { persist() })

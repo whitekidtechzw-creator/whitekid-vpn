@@ -181,21 +181,20 @@ fun statusColor(s: Status): Color = when (s) {
 // ---------------------------------------------------------------------------------------------------- power button
 @Composable
 fun PowerButton(status: Status, onClick: () -> Unit) {
-    val inf = rememberInfiniteTransition(label = "power")
-    val spin by inf.animateFloat(0f, 360f, infiniteRepeatable(tween(1300, easing = LinearEasing)), label = "spin")
-    val pulse by inf.animateFloat(0.90f, 1f, infiniteRepeatable(tween(1700, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "pulse")
+    // the spinner exists only while connecting, so an idle or connected screen draws nothing every frame
+    val spinState = if (status == Status.CONNECTING) rememberInfiniteTransition(label = "power")
+        .animateFloat(0f, 360f, infiniteRepeatable(tween(1300, easing = LinearEasing)), label = "spin") else null
     val col by animateColorAsState(statusColor(status), tween(450), label = "powerColor")
     Box(Modifier.size(240.dp).clip(CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val c = center
             val r = size.minDimension / 2f
-            val ring = if (status == Status.CONNECTED) pulse else 1f
-            drawCircle(col.copy(alpha = 0.08f), r * ring)
+            drawCircle(col.copy(alpha = 0.08f), r)
             drawCircle(col.copy(alpha = 0.16f), r * 0.86f)
             drawCircle(Brush.radialGradient(listOf(col.copy(alpha = 0.40f), WkCard), center = c, radius = r * 0.70f), r * 0.70f)
             drawCircle(col, r * 0.70f, style = Stroke(3.dp.toPx()))
             if (status == Status.CONNECTING) {
-                drawArc(col, spin, 110f, false, topLeft = Offset(c.x - r * 0.86f, c.y - r * 0.86f),
+                drawArc(col, spinState?.value ?: 0f, 110f, false, topLeft = Offset(c.x - r * 0.86f, c.y - r * 0.86f),
                     size = Size(r * 1.72f, r * 1.72f), style = Stroke(5.dp.toPx(), cap = StrokeCap.Round))
             }
             val g = r * 0.25f

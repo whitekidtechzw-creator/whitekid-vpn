@@ -75,6 +75,8 @@ fun SettingsScreen(connected: Boolean) {
             var themeMode by remember { mutableStateOf(Store.themeMode) }
             Text("Theme", color = WkMuted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp))
             ChipRow(listOf("Follow phone", "Light", "Dark"), themeMode) { themeMode = it; Store.themeMode = it; wkThemeMode.intValue = it }
+            Text("Colour", color = WkMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp, bottom = 6.dp))
+            ChipRow(WK_THEMES, wkAccentIndex.intValue) { Store.accent = it; wkAccentIndex.intValue = it }
         }
 
         // ------------------------------------------------------------------------------------------------ DNS
@@ -120,7 +122,7 @@ fun SettingsScreen(connected: Boolean) {
             Text("Sleep timer", color = WkMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp, bottom = 6.dp))
             val mins = listOf(0, 30, 60, 120, 240)
             ChipRow(listOf("Off", "30 min", "1 h", "2 h", "4 h"), mins.indexOf(sleep)) { sleep = mins[it]; Store.sleepMinutes = mins[it] }
-            StoreToggle("SlowDNS: WhatsApp only", "A DNS tunnel is very slow, so only WhatsApp uses it unless you set up split tunneling.", { Store.slowWaOnly }) { Store.slowWaOnly = it }
+            StoreToggle("WhatsApp-only DNS", "Only WhatsApp uses the VPN, with Google DNS 8.8.8.8.", { Store.waOnly }) { Store.waOnly = it; applyNow() }
         }
 
         // ------------------------------------------------------------------------------------------------ apps
@@ -157,6 +159,7 @@ fun SettingsScreen(connected: Boolean) {
 
         // ------------------------------------------------------------------------------------------------ about
         SectionTitle("Help")
+        HelpExtras()
         Panel {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { showLogs = true }) { Text("Connection logs") }

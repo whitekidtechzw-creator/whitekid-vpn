@@ -1,5 +1,10 @@
 package zw.whitekid.vpn.ui
 
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import zw.whitekid.vpn.data.Store
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -37,7 +42,7 @@ import zw.whitekid.vpn.vpn.VpnState
 import zw.whitekid.vpn.vpn.rateText
 
 @Composable
-fun HomeScreen(current: Profile?, status: Status, onToggle: () -> Unit, onServers: () -> Unit, onAdd: () -> Unit) {
+fun HomeScreen(current: Profile?, status: Status, onToggle: () -> Unit, onServers: () -> Unit, onAdd: () -> Unit, onGotServer: (Profile) -> Unit) {
     val message by VpnState.message.collectAsState()
     val step by VpnState.step.collectAsState()
     val seconds by VpnState.seconds.collectAsState()
@@ -72,6 +77,23 @@ fun HomeScreen(current: Profile?, status: Status, onToggle: () -> Unit, onServer
 
         Spacer(Modifier.height(18.dp))
         PowerButton(status, onToggle)
+        FirstRunNotice()
+        ToolsPanel(current, status, onGotServer)
+        Spacer(Modifier.height(8.dp))
+        var waOnly by remember { mutableStateOf(Store.waOnly) }
+        val ctx = LocalContext.current
+        Panel {
+            ToggleRow("WhatsApp-only DNS", if (waOnly) "Ready: Google 8.8.8.8 for WhatsApp. Other apps use your normal network."
+                else "Off: the VPN follows your app settings.", waOnly) {
+                waOnly = it; Store.waOnly = it
+                if (status != Status.IDLE) VpnController.reconnectNow()
+            }
+            if (status == Status.CONNECTED) TextButton(onClick = {
+                val i = ctx.packageManager.getLaunchIntentForPackage("com.whatsapp")
+                    ?: ctx.packageManager.getLaunchIntentForPackage("com.whatsapp.w4b")
+                if (i != null) ctx.startActivity(i)
+            }) { Text("Open WhatsApp") }
+        }
         Spacer(Modifier.height(8.dp))
 
         // status text
@@ -137,7 +159,7 @@ fun HomeScreen(current: Profile?, status: Status, onToggle: () -> Unit, onServer
             Spacer(Modifier.height(12.dp))
             Panel {
                 Text("YOUR CONNECTION", color = WkMuted, fontSize = 11.sp, letterSpacing = 1.sp)
-                Text(exit.ifBlank { "Checking your exit IP…" }, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
+                Text(if (Store.waOnly) "WhatsApp is on the VPN" else exit.ifBlank { "Checking your exit IP…" }, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
                 if (protection.isNotBlank()) {
                     val warn = protection.startsWith("Warning")
                     Text(protection, color = if (warn) WkWarn else WkOk, fontSize = 13.sp)

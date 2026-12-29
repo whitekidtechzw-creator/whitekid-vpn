@@ -88,7 +88,7 @@ class WhitekidVpnService : VpnService() {
     fun startEngines(p: Profile, attempt: Int) {
         stopEngines(keepTun = Store.killSwitch)
         acquireLocks()
-        val dns = Store.dnsList()
+        val dns = if (Store.waOnly) Store.GOOGLE_DNS.split(",") else Store.dnsList()
         when (p.proto) {
             Proto.SSH -> {
                 step("Logging in…")
@@ -108,7 +108,7 @@ class WhitekidVpnService : VpnService() {
             else -> if (!DnsResolve.isIp(p.host)) step("Resolving server…")
         }
 
-        waOnly = p.proto == Proto.SLOWDNS && !Store.splitEnabled && Store.slowWaOnly
+        waOnly = Store.waOnly
         step("Building tunnel…")
         AppLog.log("TUN: establishing (DNS ${dns.joinToString(",")})")
         // auto-heal: every retry changes the settings that most often break a tunnel (packet size, DNS mode, mux)
@@ -177,7 +177,8 @@ class WhitekidVpnService : VpnService() {
         // starve it, so unless the user set up their own split tunnel, SlowDNS carries WhatsApp only.
         if (waOnly) {
             listOf("com.whatsapp", "com.whatsapp.w4b").forEach { if (runCatching { b.addAllowedApplication(it) }.isSuccess) allowed++ }
-            if (allowed > 0) { AppLog.log("SlowDNS: only WhatsApp uses the tunnel (turn on Split tunnel to choose other apps)"); return }
+            if (allowed > 0) { AppLog.log("WhatsApp-only DNS: only WhatsApp uses the VPN"); return }
+            AppLog.log("WhatsApp is not installed: the whole phone uses the VPN")
         }
         if (Store.splitEnabled && Store.splitOnly) Store.bypassApps.forEach { if (runCatching { b.addAllowedApplication(it) }.isSuccess) allowed++ }
         if (allowed == 0) {
@@ -539,8 +540,13 @@ object VpnController {
         if (p.proto == Proto.WIREGUARD) {
             VpnState.step.value = "Starting WireGuard…"
             runCatching { WireGuardEngine.down(app) }
-            val only = Store.splitEnabled && Store.splitOnly
-            WireGuardEngine.up(app, p.raw, Store.dnsList(), if (Store.splitEnabled) Store.bypassApps else emptySet(), only)
+            // WhatsApp-only also has to apply to WireGuard/WARP, which builds its own tunnel
+            val wa = if (!Store.waOnly) emptySet() else listOf("com.whatsapp", "com.whatsapp.w4b")
+                .filter { runCatching { app.packageManager.getPackageInfo(it, 0) }.isSuccess }.toSet()
+            val apps = if (wa.isNotEmpty()) wa else if (Store.splitEnabled) Store.bypassApps else emptySet()
+            val only = wa.isNotEmpty() || (Store.splitEnabled && Store.splitOnly)
+            val dns = if (Store.waOnly) Store.GOOGLE_DNS.split(",") else Store.dnsList()
+            WireGuardEngine.up(app, p.raw, dns, apps, only)
             return
         }
         val s = awaitService(app, p)

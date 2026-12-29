@@ -32,6 +32,9 @@ object Store {
     var themeMode: Int
         get() = sp.getInt("themeMode", 0)
         set(v) { sp.edit().putInt("themeMode", v).apply() }
+    var consented: Boolean
+        get() = sp.getBoolean("consented", false)
+        set(v) { sp.edit().putBoolean("consented", v).apply() }
     var accent: Int
         get() = sp.getInt("accent", 0)
         set(v) { sp.edit().putInt("accent", v).apply() }
@@ -129,6 +132,13 @@ object Store {
     var slowWaOnly: Boolean
         get() = sp.getBoolean("slowWaOnly", true)
         set(v) { sp.edit().putBoolean("slowWaOnly", v).apply() }
+    /** WhatsApp-only DNS: only WhatsApp uses the VPN, with Google DNS. On by default. */
+    var waOnly: Boolean
+        get() = sp.getBoolean("waOnly", true)
+        set(v) { sp.edit().putBoolean("waOnly", v).apply() }
+    var accent: Int
+        get() = sp.getInt("accent", 0)
+        set(v) { sp.edit().putInt("accent", v).apply() }
     var confirmDisconnect: Boolean
         get() = sp.getBoolean("confirmDisconnect", false)
         set(v) { sp.edit().putBoolean("confirmDisconnect", v).apply() }
